@@ -1,30 +1,35 @@
 package eu.pb4.stylednicknames.command;
 
 
-import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import eu.pb4.placeholders.api.ParserContext;
+import eu.pb4.stylednicknames.FabricPermissionBridge;
 import eu.pb4.stylednicknames.NicknameHolder;
 import eu.pb4.stylednicknames.ParserUtils;
 import eu.pb4.stylednicknames.StyledNicknamesMod;
 import eu.pb4.stylednicknames.config.Config;
 import eu.pb4.stylednicknames.config.ConfigManager;
-import me.drex.vanish.api.VanishAPI;
-import me.lucko.fabric.api.permissions.v0.Permissions;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.commands.arguments.EntityArgument;
+import net.minecraft.commands.arguments.StringArgument;
+import net.minecraft.commands.suggestions.SuggestionContext;
+import net.minecraft.commands.suggestions.SuggestionProviders;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.permissions.PermissionLevel;
+import net.minecraft.world.entity.Entity;
+import org.jspecify.annotations.Nullable;
+
 import java.util.*;
 import java.util.stream.Collectors;
 
+import static eu.pb4.stylednicknames.StyledNicknamesMod.id;
 import static net.minecraft.commands.Commands.argument;
 import static net.minecraft.commands.Commands.literal;
 
@@ -35,24 +40,24 @@ public class Commands {
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
             dispatcher.register(
                     literal("styled-nicknames")
-                            .requires(Permissions.require("stylednicknames.main", true))
+                            .requires(FabricPermissionBridge.require(id("main"), true))
                             .executes(Commands::about)
 
                             .then(literal("reload")
-                                    .requires(Permissions.require("stylednicknames.reload", 3))
+                                    .requires(FabricPermissionBridge.require(id("reload"), PermissionLevel.ADMINS))
                                     .executes(Commands::reloadConfig)
                             )
 
                             .then(literal("set")
-                                    .requires(Permissions.require("stylednicknames.change_others", 3))
+                                    .requires(FabricPermissionBridge.require(id("change_others"), PermissionLevel.ADMINS))
                                     .then(argument("player", EntityArgument.player())
-                                            .then(argument("nickname", StringArgumentType.greedyString()).suggests(OTHER_PREVIOUS_NICKNAME_PROVIDER)
+                                            .then(argument("nickname", StringArgument.greedyString()).suggests(OTHER_PREVIOUS_NICKNAME_PROVIDER)
                                                     .executes(Commands::changeOther)
                                             )
                                     )
                             )
                             .then(literal("clear")
-                                    .requires(Permissions.require("stylednicknames.change_others", 3))
+                                    .requires(FabricPermissionBridge.require(id("change_others"), PermissionLevel.ADMINS))
                                     .then(argument("player", EntityArgument.player())
                                             .executes(Commands::resetOther)
                                     )
@@ -61,10 +66,10 @@ public class Commands {
 
             var node = dispatcher.register(
                     literal("nickname")
-                            .requires(Permissions.require("stylednicknames.use", 3).or((s) -> ConfigManager.getConfig().configData.allowByDefault))
+                            .requires(FabricPermissionBridge.requireMaybeAdmin(id("use"), () -> ConfigManager.getConfig().configData.allowByDefault))
 
                             .then(literal("set")
-                                    .then(argument("nickname", StringArgumentType.greedyString()).suggests(PREVIOUS_NICKNAME_PROVIDER)
+                                    .then(argument("nickname", StringArgument.greedyString()).suggests(PREVIOUS_NICKNAME_PROVIDER)
                                             .executes(Commands::change)
                                     )
                             )
@@ -73,14 +78,14 @@ public class Commands {
 
             dispatcher.register(
                     literal("nick")
-                            .requires(Permissions.require("stylednicknames.use", 3).or((s) -> ConfigManager.getConfig().configData.allowByDefault))
+                            .requires(FabricPermissionBridge.requireMaybeAdmin(id("use"), () -> ConfigManager.getConfig().configData.allowByDefault))
                             .redirect(node)
             );
 
             dispatcher.register(
                     literal("realname")
-                            .requires(Permissions.require("stylednicknames.realname", 3).or((s) -> ConfigManager.getConfig().configData.allowByDefault))
-                            .then(argument("nickname", StringArgumentType.greedyString()).suggests(NICKNAME_PROVIDER)
+                            .requires(FabricPermissionBridge.requireMaybeAdmin(id("realname"), () -> ConfigManager.getConfig().configData.allowByDefault))
+                            .then(argument("nickname", StringArgument.greedyString()).suggests(NICKNAME_PROVIDER)
                                     .executes(Commands::realname)
                             )
             );
@@ -93,9 +98,9 @@ public class Commands {
         var nickname = context.getArgument("nickname", String.class);
         if (config.configData.maxLength > 0) {
             var parser = ParserUtils.getParser(context.getSource().getPlayerOrException());
-            var output = parser.parseText(nickname, ParserContext.of());
+            var output = parser.parseComponent(nickname, ParserContext.of());
 
-            if (output.getString().length() > config.configData.maxLength && !Permissions.check(context.getSource(), "stylednicknames.ignore_limit", 2)) {
+            if (output.getString().length() > config.configData.maxLength && !FabricPermissionBridge.checkPermission(context.getSource(), id("ignore_limit"), PermissionLevel.GAMEMASTERS)) {
                 context.getSource().sendSuccess(() -> ConfigManager.getConfig().tooLongText, false);
                 return 1;
             }
@@ -109,7 +114,7 @@ public class Commands {
 
         holder.styledNicknames$set(nickname, true);
         context.getSource().sendSuccess(() ->
-                        ConfigManager.getConfig().changeText.toText(ParserContext.of(Config.KEY, holder.styledNicknames$placeholdersCommand())),
+                        ConfigManager.getConfig().changeText.toComponent(ParserContext.of(Config.KEY, holder.styledNicknames$placeholdersCommand())),
                 false);
         return 0;
     }
@@ -117,7 +122,7 @@ public class Commands {
     private static int reset(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
         NicknameHolder.of(context.getSource().getPlayerOrException()).styledNicknames$set(null, false);
         context.getSource().sendSuccess(() ->
-                        ConfigManager.getConfig().resetText.toText(ParserContext.of(Config.KEY, (x) -> context.getSource().getPlayer().getName()
+                        ConfigManager.getConfig().resetText.toComponent(ParserContext.of(Config.KEY, (x) -> context.getSource().getPlayer().getName()
                         )),
                 false);
         return 0;
@@ -138,13 +143,13 @@ public class Commands {
     }
 
     private static int realname(CommandContext<CommandSourceStack> context) {
-        String nickname = StringArgumentType.getString(context, "nickname");
+        String nickname = StringArgument.getString(context, "nickname");
         List<ServerPlayer> players = context.getSource().getServer().getPlayerList().getPlayers();
         Map<ServerPlayer, MutableComponent> foundPlayers = new HashMap<>();
         for (ServerPlayer player : players) {
             MutableComponent output = NicknameHolder.of(player).styledNicknames$getOutput();
             if (output == null) continue;
-            if (output.getString().equals(nickname) && canSeePlayer(player, context.getSource())) {
+            if (output.getString().equals(nickname) && canSeePlayer(player, context.getSource().getEntity())) {
                 foundPlayers.put(player, output);
             }
         }
@@ -182,15 +187,14 @@ public class Commands {
         return 1;
     }
 
-    private static final SuggestionProvider<CommandSourceStack> PREVIOUS_NICKNAME_PROVIDER = (source, builder) -> {
-        ServerPlayer player = source.getSource().getPlayer();
-        return SharedSuggestionProvider.suggest(getNicknameSuggestion(player), builder);
-    };
+    private static final SuggestionProvider<CommandSourceStack> PREVIOUS_NICKNAME_PROVIDER = SuggestionProviders.serverOnly((_, source, builder) -> {
+        return source.getSource().entity() instanceof ServerPlayer player ? SuggestionContext.suggest(getNicknameSuggestion(player), builder) : builder.buildFuture();
+    });
 
-    private static final SuggestionProvider<CommandSourceStack> OTHER_PREVIOUS_NICKNAME_PROVIDER = (source, builder) -> {
-        ServerPlayer player = EntityArgument.getPlayer(source, "player");
-        return SharedSuggestionProvider.suggest(getNicknameSuggestion(player), builder);
-    };
+    private static final SuggestionProvider<CommandSourceStack> OTHER_PREVIOUS_NICKNAME_PROVIDER = SuggestionProviders.serverOnly((server, source, builder) -> {
+        ServerPlayer player = (ServerPlayer) EntityArgument.getSuggestedEntities(server, source, "player").filter(x -> !(x instanceof ServerPlayer)).findFirst().orElseThrow();
+        return SuggestionContext.suggest(getNicknameSuggestion(player), builder);
+    });
 
     private static Collection<String> getNicknameSuggestion(ServerPlayer player) {
         if (player != null) {
@@ -202,22 +206,22 @@ public class Commands {
         return Collections.emptyList();
     }
 
-    private static boolean canSeePlayer(ServerPlayer player, CommandSourceStack viewing) {
+    private static boolean canSeePlayer(ServerPlayer player, @Nullable Entity viewing) {
         if (VANISH) {
-            return VanishAPI.canSeePlayer(player.level().getServer(), player.getUUID(), viewing);
+            //return VanishAPI.canSeePlayer(player.level().getServer(), player.getUUID(), viewing);
         }
         return true;
     }
 
-    private static final SuggestionProvider<CommandSourceStack> NICKNAME_PROVIDER = (context, builder) -> {
-        List<ServerPlayer> players = context.getSource().getServer().getPlayerList().getPlayers();
+    private static final SuggestionProvider<CommandSourceStack> NICKNAME_PROVIDER =  SuggestionProviders.serverOnly((server, context, builder) -> {
+        List<ServerPlayer> players = server.getPlayerList().getPlayers();
         Set<String> nicknames = players.stream()
-                .filter(player -> canSeePlayer(player, context.getSource()))
+                .filter(player -> canSeePlayer(player, context.getSource().entity()))
                 .map(player -> NicknameHolder.of(player).styledNicknames$getOutput())
                 .filter(Objects::nonNull)
                 .map(Component::getString)
                 .collect(Collectors.toSet());
-        return SharedSuggestionProvider.suggest(nicknames, builder);
-    };
+        return SuggestionContext.suggest(nicknames, builder);
+    });
 
 }

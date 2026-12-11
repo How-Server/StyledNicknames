@@ -1,16 +1,14 @@
 plugins {
-	id 'fabric-loom' version '1.13.+'
+	id 'net.fabricmc.fabric-loom' version '1.19.+'
 	id 'maven-publish'
-	id "com.modrinth.minotaur" version "2.+"
-	id 'com.matthewprenger.cursegradle' version '1.4.0'
+	id "me.modmuss50.mod-publish-plugin" version "2.2.0"
 }
 
 var isStable = project.is_stable == "true"
 
-sourceCompatibility = JavaVersion.VERSION_21
-targetCompatibility = JavaVersion.VERSION_21
-
-archivesBaseName = project.archives_base_name
+base {
+	archivesName = project.archives_base_name
+}
 version = project.mod_version
 group = project.maven_group
 
@@ -30,19 +28,17 @@ repositories {
 dependencies {
 	// To change the versions see the gradle.properties file
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
-	mappings loom.officialMojangMappings()
-	modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
 
 	// Fabric API. This is technically optional, but you probably want it anyway.
 	//modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
-	modCompileOnly("net.fabricmc.fabric-api:fabric-api:${project.fabric_version}")
-	modLocalRuntime("net.fabricmc.fabric-api:fabric-api:${project.fabric_version}")
+	compileOnly("net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}")
+	localRuntime("net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}")
 
-	modImplementation include("eu.pb4:placeholder-api:2.8.1+1.21.10")
-	modImplementation include("me.lucko:fabric-permissions-api:0.6.0-patbox")
-	modImplementation include("eu.pb4:player-data-api:0.9.1+1.21.11")
+	implementation include("eu.pb4:placeholder-api:3.3.0+26.4")
+	implementation include("eu.pb4:player-data-api:0.12.0+26.4")
 
-	modCompileOnly("maven.modrinth:vanish:1.4.0+1.19.4")
+	//modCompileOnly("maven.modrinth:vanish:1.4.0+1.19.4")
 
 	//modRuntime "supercoder79:databreaker:0.2.7"
 	// PSA: Some older mods, compiled on Loom 0.2.1, might have outdated Maven POMs.
@@ -65,7 +61,7 @@ tasks.withType(JavaCompile).configureEach {
 	it.options.encoding = "UTF-8"
 
 	// Minecraft 1.17 (21w19a) upwards uses Java 16.
-	it.options.release = 21
+	it.options.release = 25
 }
 
 java {
@@ -77,7 +73,7 @@ java {
 
 jar {
 	from("LICENSE") {
-		rename { "${it}_${project.archivesBaseName}"}
+		rename { "${it}_${project.archives_base_name}"}
 	}
 }
 
@@ -86,11 +82,11 @@ publishing {
 	publications {
 		mavenJava(MavenPublication) {
 			// add all the jars that should be included when publishing to maven
-			artifact(remapJar) {
-				builtBy remapJar
+			artifact(jar) {
+				builtBy jar
 			}
 			artifact(sourcesJar) {
-				builtBy remapSourcesJar
+				builtBy sourcesJar
 			}
 		}
 	}
@@ -104,47 +100,42 @@ publishing {
 	}
 }
 
-curseforge {
-	if (isStable && System.getenv("CURSEFORGE")) {
-		apiKey = System.getenv("CURSEFORGE")
 
-		project {
-			id = "523083"
-			releaseType = "release"
-			changelog = System.getenv("CHANGELOG")
-			changelogType = "markdown"
-			addGameVersion((project.minecraft_version.contains("-") ? ((String) project.minecraft_version.split("-")[0] + "-Snapshot") : project.minecraft_version))
-			addGameVersion "Fabric"
-			addGameVersion "Quilt"
-			mainArtifact(remapJar)
+publishMods {
+	changelog = System.getenv("CHANGELOG")
+	type = project.mod_version.contains("-") ? BETA : STABLE
+	file = jar.archiveFile
+	modLoaders.add("fabric")
 
-			afterEvaluate {
-				uploadTask.dependsOn("remapJar")
+	if (System.getenv("CURSEFORGE")) {
+		curseforge {
+			projectId = "523083"
+			accessToken = System.getenv("CURSEFORGE")
+			client = true
+			server = true
+
+			minecraftVersions.add((project.minecraft_version.contains("-") ? ((String) project.minecraft_version.split("-")[0] + "-snapshot") : project.minecraft_version))
+			for (String a : project.mc_extra_supported.split(",")) {
+				if (!a.strip().isEmpty()) {
+					minecraftVersions.add(a.strip())
+				}
 			}
+
 		}
 	}
 
-	options {
-		forgeGradleIntegration = false
-	}
-	remapJar {
-		finalizedBy project.tasks.curseforge
-	}
-}
+	if (System.getenv("MODRINTH")) {
+		modrinth {
+			accessToken = System.getenv("MODRINTH")
+			projectId = 'DOk6Gcdi'
 
-if (System.getenv("MODRINTH")) {
-	modrinth {
-		token = System.getenv("MODRINTH")
-		projectId = 'DOk6Gcdi'// The ID of your modrinth project, slugs will not work.
-		versionNumber = "" + version // The version of the mod to upload.
-		versionType = isStable ? "release" : "beta"
-		uploadFile = remapJar // This links to a task that builds your mod jar and sets "uploadFile" to the mod jar.
-		gameVersions = [((String) project.minecraft_version)]
-		changelog = System.getenv("CHANGELOG")
-		loaders = ["fabric", "quilt"]
-	}
+			minecraftVersions.add(project.minecraft_version);
+			for (String a : project.mc_extra_supported.split(",")) {
+				if (!a.strip().isEmpty()) {
+					minecraftVersions.add(a.strip())
+				}
+			}
 
-	remapJar {
-		finalizedBy project.tasks.modrinth
+		}
 	}
 }
